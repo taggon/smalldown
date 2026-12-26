@@ -9,6 +9,9 @@ instead of vanishing when the cursor leaves the line: the text you
 see is the markdown you'll ship. Code blocks get highlighted, images
 render inline. 10 KB, zero dependencies.
 
+**Try it live:** [taggon.github.io/smalldown](https://taggon.github.io/smalldown/)
+— a playground with every parser rule toggled on.
+
 ```js
 import { createParser, createEditor } from 'smalldown';
 
