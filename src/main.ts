@@ -42,7 +42,7 @@ const SAMPLE = [
 const rulesEl = document.getElementById('rules')!;
 
 const options: ParserOptions = { ...DEFAULT_PARSER_OPTIONS, ...initial };
-const PLACEHOLDER = '댓글을 입력하세요… 마크다운도 됩니다';
+const PLACEHOLDER = 'Write a comment… markdown works';
 
 /** Syntax highlight via the hidden double-buffer: Prism.highlightElement
  *  returns markup whose textContent is identical to the source. */
@@ -102,8 +102,24 @@ interface Section {
   srcId: string;
   undoId: string;
   redoId: string;
+  copyId: string;
   highlight: (code: string, lang: string) => string | null | Promise<string | null>;
   classes?: EditorClasses;
+}
+
+function flash(btn: HTMLButtonElement, text: string) {
+  const prev = btn.textContent;
+  btn.textContent = text;
+  setTimeout(() => {
+    btn.textContent = prev;
+  }, 1200);
+}
+
+function copy(text: string, btn: HTMLButtonElement, done: string) {
+  navigator.clipboard.writeText(text).then(
+    () => flash(btn, done),
+    () => flash(btn, 'copy failed'),
+  );
 }
 
 function mountSection(s: Section, value: string): Editor {
@@ -111,6 +127,7 @@ function mountSection(s: Section, value: string): Editor {
   const src = document.getElementById(s.srcId)!;
   const btnUndo = document.getElementById(s.undoId) as HTMLButtonElement;
   const btnRedo = document.getElementById(s.redoId) as HTMLButtonElement;
+  const btnCopy = document.getElementById(s.copyId) as HTMLButtonElement;
   const refresh = (ed: Editor) => {
     btnUndo.disabled = !ed.canUndo();
     btnRedo.disabled = !ed.canRedo();
@@ -128,34 +145,68 @@ function mountSection(s: Section, value: string): Editor {
   });
   btnUndo.onclick = () => ed.undo();
   btnRedo.onclick = () => ed.redo();
+  btnCopy.onclick = () => copy(ed.getValue(), btnCopy, 'copied ✓');
   refresh(ed);
   src.textContent = ed.getValue();
   return ed;
 }
 
-let prismEditor = mountSection(
-  { hostId: 'editor-prism', srcId: 'src-prism', undoId: 'prism-undo', redoId: 'prism-redo', highlight: prismHighlight },
-  SAMPLE,
-);
+const PRISM_SECTION: Section = {
+  hostId: 'editor-prism',
+  srcId: 'src-prism',
+  undoId: 'prism-undo',
+  redoId: 'prism-redo',
+  copyId: 'prism-copy',
+  highlight: prismHighlight,
+};
 
-let tpValue = SAMPLE;
+const TP_SECTION: Section = {
+  hostId: 'editor-tp',
+  srcId: 'src-tp',
+  undoId: 'tp-undo',
+  redoId: 'tp-redo',
+  copyId: 'tp-copy',
+  highlight: twinkleplopHighlight,
+  // the wrapper is stripped, so re-attach the theme hook to our pre
+  classes: { codeBlock: ['twinkleplop'] },
+};
+
+/** A share link carries the markdown in the URL hash. */
+function fromHash(): string {
+  const raw = new URL(location.href).hash.slice(1);
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return '';
+  }
+}
+
+const initialValue = fromHash() || SAMPLE;
+
+let prismEditor = mountSection(PRISM_SECTION, initialValue);
+
+let tpValue = initialValue;
 let tpEditor: Editor | null = null;
 twinkleplop.then(() => {
   // Mount only after the languages resolve, so the initial render is
   // already highlighted (later mounts reuse the cache).
-  tpEditor = mountSection(
-    {
-      hostId: 'editor-tp',
-      srcId: 'src-tp',
-      undoId: 'tp-undo',
-      redoId: 'tp-redo',
-      highlight: twinkleplopHighlight,
-      // the wrapper is stripped, so re-attach the theme hook to our pre
-      classes: { codeBlock: ['twinkleplop'] },
-    },
-    tpValue,
-  );
+  tpEditor = mountSection(TP_SECTION, tpValue);
 });
+
+const btnShare = document.getElementById('share') as HTMLButtonElement;
+btnShare.onclick = () => {
+  const url = `${location.origin}${location.pathname}#${encodeURIComponent(prismEditor.getValue())}`;
+  history.replaceState(null, '', url);
+  copy(url, btnShare, 'link copied ✓');
+};
+
+const btnReset = document.getElementById('reset') as HTMLButtonElement;
+btnReset.onclick = () => {
+  prismEditor.reset(SAMPLE);
+  tpValue = SAMPLE;
+  tpEditor?.reset(SAMPLE);
+};
 
 for (const rule of ALL_RULES) {
   const label = document.createElement('label');
@@ -167,25 +218,12 @@ for (const rule of ALL_RULES) {
     options[rule] = box.checked;
     const value = prismEditor.getValue();
     prismEditor.destroy();
-    prismEditor = mountSection(
-      { hostId: 'editor-prism', srcId: 'src-prism', undoId: 'prism-undo', redoId: 'prism-redo', highlight: prismHighlight },
-      value,
-    );
+    prismEditor = mountSection(PRISM_SECTION, value);
     prismEditor.focus();
     if (tpEditor) {
       tpValue = tpEditor.getValue();
       tpEditor.destroy();
-      tpEditor = mountSection(
-        {
-          hostId: 'editor-tp',
-          srcId: 'src-tp',
-          undoId: 'tp-undo',
-          redoId: 'tp-redo',
-          highlight: twinkleplopHighlight,
-          classes: { codeBlock: ['twinkleplop'] },
-        },
-        tpValue,
-      );
+      tpEditor = mountSection(TP_SECTION, tpValue);
     }
   });
   label.append(box, document.createTextNode(rule));
