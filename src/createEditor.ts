@@ -60,6 +60,8 @@ export interface Editor {
   reset(text?: string): void;
   /** Lock/unlock editing (contenteditable flip, aria-readonly sync). */
   setReadonly(readonly: boolean): void;
+  /** Focus the editor. With no caret inside, the caret lands at the end of
+   * the document; a caret already inside is kept. */
   focus(): void;
   onChange(cb: (value: string) => void): () => void;
   undo(): boolean;
@@ -246,12 +248,26 @@ export function createEditor(el: HTMLElement, opts: EditorOptions = {}): Editor 
     },
   });
 
+  /** Focus with the caret at the end of the document: the editor was opened on a value. */
+  function focusAtEnd(): void {
+    el.focus();
+    const last = el.children.length - 1;
+    if (last < 0) return;
+    const block = el.children[last] as HTMLElement;
+    caret.setCaret(last, block.textContent?.length ?? 0);
+  }
+
   return {
     getValue: () => state.value,
     setValue,
     reset,
     setReadonly,
-    focus: () => el.focus(),
+    // A caret already inside is left where the browser restores it; a first
+    // focus lands at the end (the browser would put it at the start).
+    focus: () => {
+      if (caret.caretInfo() !== null) el.focus();
+      else focusAtEnd();
+    },
     onChange(cb) {
       changeCallbacks.add(cb);
       return () => changeCallbacks.delete(cb);

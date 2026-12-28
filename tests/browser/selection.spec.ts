@@ -58,4 +58,33 @@ describe('browser: selection deletion and caret', () => {
     const dom = host.children[1] as HTMLElement;
     expect(dom.textContent).toContain('- B');
   });
+
+  it('focus() with no caret inside lands at the end of the document', () => {
+    const { host, editor } = mount({ value: '@Ann hello' });
+    editor.focus();
+    expect(document.activeElement).toBe(host);
+    expect(caretOffset(host)).toBe(10);
+  });
+
+  it('focus() with no caret inside lands before a code block\'s closing fence', () => {
+    const { host, editor } = mount({ value: 'text\n```js\nlet a = 1\n```' });
+    editor.focus();
+    expect(caretInBlock(host, 1)).toBe(true);
+    // 'text' (4) + preBodyEnd: the body ends after 'let a = 1', before the closing fence
+    expect(caretOffset(host)).toBe(20);
+  });
+
+  it('focus() keeps a caret already inside the editor', () => {
+    const { host, editor } = mount({ value: 'abcdef' });
+    editor.focus();
+    caretAt(host, 0, 2);
+    editor.focus();
+    expect(caretOffset(host)).toBe(2);
+  });
+
+  it('focus() on an empty editor puts the caret in front of the placeholder <br>', () => {
+    const { host, editor } = mount({ value: '' });
+    editor.focus();
+    expect(caretOffset(host)).toBe('ELEM(P#0)');
+  });
 });
