@@ -10,6 +10,7 @@ on:
       - tsconfig.json
       - package.json
       - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - .github/workflows/pages.yml
   workflow_dispatch:
 
