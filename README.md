@@ -5,7 +5,7 @@
 [![npm version](https://img.shields.io/npm/v/smalldown)](https://www.npmjs.com/package/smalldown)
 [![gzip size](https://img.shields.io/badge/gzip-11%20KB-2ea44f)](#why-smalldown)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](https://www.npmjs.com/package/smalldown)
-[![license](https://img.shields.io/npm/l/smalldown)](https://www.npmjs.com/package/smalldown)
+[![license](https://img.shields.io/npm/l/smalldown)](./LICENSE)
 
 A small markdown editor for short writing: blog comments, issue
 descriptions, commit messages.
@@ -235,4 +235,4 @@ npm run test:browser # real Chromium and WebKit
 
 ## License
 
-MIT
+[MIT](./LICENSE) © Taegon Kim

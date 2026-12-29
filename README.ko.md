@@ -5,7 +5,7 @@
 [![npm version](https://img.shields.io/npm/v/smalldown)](https://www.npmjs.com/package/smalldown)
 [![gzip size](https://img.shields.io/badge/gzip-11%20KB-2ea44f)](#smalldown을-쓰는-이유)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](https://www.npmjs.com/package/smalldown)
-[![license](https://img.shields.io/npm/l/smalldown)](https://www.npmjs.com/package/smalldown)
+[![license](https://img.shields.io/npm/l/smalldown)](./LICENSE)
 
 짧은 글을 위한 작은 마크다운 에디터: 블로그 댓글, 이슈 설명, 커밋 메시지.
 
@@ -229,4 +229,4 @@ npm run test:browser # 실제 Chromium과 WebKit
 
 ## 라이선스
 
-MIT
+[MIT](./LICENSE) © Taegon Kim
