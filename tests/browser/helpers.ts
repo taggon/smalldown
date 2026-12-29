@@ -112,7 +112,12 @@ export function selectRange(
 export const keys = {
   enter: () => userEvent.keyboard('[Enter]'),
   backspace: () => userEvent.keyboard('[Backspace]'),
-  selectAll: () => userEvent.keyboard('{Meta>}[KeyA]{/Meta}'),
+  // Select-all is the browser's own shortcut: Cmd on macOS, Ctrl elsewhere
+  // (undo and the arrow keys below are the editor's, which takes either).
+  selectAll: () => {
+    const mod = /mac/i.test(navigator.platform) ? 'Meta' : 'Control';
+    return userEvent.keyboard(`{${mod}>}[KeyA]{/${mod}}`);
+  },
   undo: () => userEvent.keyboard('{Meta>}[KeyZ]{/Meta}'),
   end: () => userEvent.keyboard('[End]'),
   home: () => userEvent.keyboard('[Home]'),
