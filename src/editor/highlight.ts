@@ -142,7 +142,6 @@ export function createHighlight(deps: HighlightDeps) {
   return {
     requestHighlight: (pre: HTMLElement, immediate?: boolean) =>
       requestHighlight(deps, s, pre, immediate),
-    flushHighlights: () => flushHighlights(deps, s),
     destroy: () => {
       if (s.timer !== null) clearTimeout(s.timer);
       s.timer = null;

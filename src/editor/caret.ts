@@ -155,8 +155,9 @@ export function createCaret({ el, doc }: { el: HTMLElement; doc: Document }) {
     for (const c of Array.from(el.childNodes)) {
       if (c === child) break;
       const block = isRootBlock(c);
+      if (c.nodeType === 8 || (c.nodeType === 3 && !c.textContent)) continue; // same skips as foldRoot
       const len = (block ? readSource(c as Element) : c.textContent)?.length ?? 0;
-      if (!block && !len) continue; // comment / empty text — no entry
+      if (!block && !len) continue;
       abs += len + (block && entries ? 1 : 0);
       entries++;
     }

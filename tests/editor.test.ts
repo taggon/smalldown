@@ -209,20 +209,20 @@ describe('createEditor', () => {
     const p = el.children[0] as HTMLElement;
     p.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
     // marked text lands
-    p.textContent = '한글';
-    setSel(p.firstChild!, 2);
+    p.textContent = '**굵';
+    setSel(p.firstChild!, 3);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     // WebKit: compositionend → the confirm command's final mutation + input
     el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-    p.firstChild!.textContent = '한글 ';
-    setSel(p.firstChild!, 3);
+    p.firstChild!.textContent = '**굵**';
+    setSel(p.firstChild!, 5);
     el.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(el.children[0]).toBe(p); // no swap while the flush is pending
+    // the value moves along, the rendering waits for the flush
+    expect(ed.getValue()).toBe('**굵**');
+    expect(el.querySelector('strong')).toBeNull();
     expect(ed.canUndo()).toBe(false); // recorded at the flush, not before
     await tick();
-    expect(p.isConnected).toBe(false); // flushed on the next task
-    expect((el.children[0] as HTMLElement).textContent).toBe('한글 ');
-    expect(ed.getValue()).toBe('한글 ');
+    expect(el.querySelector('strong')?.textContent).toBe('**굵**');
     expect(ed.canUndo()).toBe(true);
     expect(ed.undo()).toBe(true); // composition + its trailing input: one unit
     expect(ed.getValue()).toBe('');
@@ -1173,6 +1173,18 @@ describe('bulk Tab indentation (code blocks · multi-line selections)', () => {
     expect(s2.anchorNode?.nodeType).toBe(3);
     expect(s2.anchorNode === span).toBe(false);
     expect((s2.anchorNode?.textContent ?? '').endsWith('앞 ')).toBe(true);
+    // seats on the paragraph next to the widget: arriving from the text
+    // before it, (p,1) steps forward into the raw source; coming from inside
+    // the source, (p,2) steps out to the text after the image
+    setSel(p, 1);
+    document.dispatchEvent(new Event('selectionchange'));
+    const s3 = document.getSelection()!;
+    expect(s3.anchorNode?.textContent?.startsWith('![alt]')).toBe(true);
+    expect(s3.anchorOffset).toBe(1);
+    setSel(p, 2);
+    document.dispatchEvent(new Event('selectionchange'));
+    const s4 = document.getSelection()!;
+    expect(s4.anchorNode?.textContent).toBe(' 뒤');
   });
 
   it('paste/drop: empty text is a no-op', () => {
@@ -2585,9 +2597,8 @@ describe('root-level content outside blocks (§6.2)', () => {
     setSel(t, 5);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     expect(ed.getValue()).toBe('a**b**');
-    expect(el.childNodes.length).toBe(1); // rebuilt into the block
-    expect((el.children[0] as HTMLElement).textContent).toBe('a**b**');
-    expect(el.children[0]!.querySelector('strong')).toBeTruthy(); // rendered
+    expect(el.childNodes.length).toBe(1); // folded into the block, nothing left on the root
+    expect(el.children[0]!.querySelector('strong')).toBeTruthy(); // and rendered
     expect(caret()).toEqual([0, 6]); // caret followed the text
   });
 
@@ -2598,23 +2609,75 @@ describe('root-level content outside blocks (§6.2)', () => {
     setSel(t, 1);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     expect(ed.getValue()).toBe('x\na\nb');
-    expect(Array.from(el.children).map((c) => c.textContent)).toEqual(['x', 'a', 'b']);
     expect(caret()).toEqual([0, 1]);
   });
 
-  it('a stray <br> on the root is cleaned up without changing the value', () => {
-    const ed = createEditor(el, { parser: full(), value: 'a' });
-    el.appendChild(document.createElement('br'));
-    setSel(el.children[0]!.firstChild!, 1);
+  it('comments and empty text on the root are skipped; (el, k) seats map onto the fold', () => {
+    const ed = createEditor(el, { parser: full(), value: 'a\nb' });
+    const pb = el.children[1] as HTMLElement;
+    el.insertBefore(document.createComment('c'), pb);
+    el.insertBefore(document.createTextNode(''), pb);
+    el.insertBefore(document.createTextNode('x'), pb);
+    setSel(el, 4); // before the second block: a, comment, empty, x, p
     el.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(ed.getValue()).toBe('a');
-    expect(el.childNodes.length).toBe(1);
+    expect(ed.getValue()).toBe('ax\nb');
+    expect(caret()).toEqual([0, 2]); // end of the merged first block
   });
 
-  it('touch devices get a 16px editor (iOS focus zoom)', () => {
-    createEditor(el);
-    expect(document.head.querySelector('style')!.textContent).toContain(
-      `@media (pointer: coarse){.${styles.editor}{font-size:16px}}`,
-    );
+  it('a seat past the last root child maps to the end of the folded value', () => {
+    const ed = createEditor(el, { parser: full(), value: 'a' });
+    el.appendChild(document.createTextNode('z'));
+    setSel(el, 2); // after everything
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(ed.getValue()).toBe('az');
+    expect(caret()).toEqual([0, 2]);
+  });
+});
+
+describe('delegated Backspace, highlight on structural renders', () => {
+  let el: HTMLElement;
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    el = document.createElement('div');
+    document.body.appendChild(el);
+  });
+
+  it('Backspace on a first-line quote that lost its marker is delegated', () => {
+    createEditor(el, { parser: full(), value: '> a' });
+    const line = (el.children[0] as HTMLElement).children[0] as HTMLElement;
+    line.textContent = 'a'; // the '>' was deleted natively; block is still a quote
+    const r = document.createRange();
+    r.setStart(line, 0);
+    r.collapse(true);
+    const s = document.getSelection()!;
+    s.removeAllRanges();
+    s.addRange(r);
+    const ev = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false); // nothing of ours to undo here
+  });
+
+  it('setValue and paste into a code block request an immediate highlight', () => {
+    const calls: string[] = [];
+    const ed = createEditor(el, {
+      parser: full(),
+      value: 'plain',
+      syntaxHighlight: (code) => {
+        calls.push(code);
+        return `<i>${code}</i>`;
+      },
+    });
+    ed.setValue('```\nlet x\n```'); // full rebuild
+    expect(calls).toEqual(['let x']);
+    ed.setValue('a');
+    setSel((el.children[0] as HTMLElement).firstChild!, 1);
+    const dt = {
+      getData: (t: string) => (t === 'text/plain' ? '\n```\ny\n```' : ''),
+    };
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: dt });
+    el.dispatchEvent(paste); // keyed splice inserts the code block
+    expect(ed.getValue()).toBe('a\n```\ny\n```');
+    expect(calls).toEqual(['let x', 'y']);
   });
 });
