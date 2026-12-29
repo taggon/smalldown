@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Codecov compares against the merge base
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      # Every test in both engines. WebKit is skipped under coverage (the v8
+      # provider takes one browser instance), so it gets its own run.
+      - run: pnpm test
+      # The 92% gate (vite.config.ts) only bites with coverage enabled.
+      - run: pnpm run test:coverage
+      - uses: codecov/codecov-action@v7
+        with:
+          # Public repo: tokenless upload. A Codecov outage must not block a merge.
+          fail_ci_if_error: false
