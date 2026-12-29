@@ -31,6 +31,8 @@ interface EventState {
   pendingKind: string | null;
   /** State at composition start (§6.3). */
   compStart: Snapshot | null;
+  /** Scheduled composition-end flush (§6.3). */
+  flushTimer: ReturnType<typeof setTimeout> | null;
 }
 
 /**
@@ -40,7 +42,12 @@ interface EventState {
  */
 
 /** Shared composition-end rule: commit, record one composition unit,
- *  apply a pending setValue. */
+ *  apply a pending setValue. Runs outside the compositionend handler —
+ *  WebKit fires compositionend in the middle of the confirm command, with
+ *  the final mutation + input still to come, so replacing DOM right there
+ *  pulls the nodes out from under that command. Until the flush runs the
+ *  editor stays in composition mode: trailing inputs keep deferring the
+ *  block and only move the value along. */
 function endComposition(d: EventsDeps, s: EventState): void {
   const { state, rec, history, fireChange, applyPendingSet } = d;
   const start = s.compStart;
@@ -61,6 +68,24 @@ function endComposition(d: EventsDeps, s: EventState): void {
   applyPendingSet();
 }
 
+function scheduleEnd(d: EventsDeps, s: EventState): void {
+  if (s.flushTimer !== null) return;
+  s.flushTimer = setTimeout(() => {
+    s.flushTimer = null;
+    endComposition(d, s);
+  }, 0);
+}
+
+/** Run a scheduled composition-end flush now — the editing event that
+ *  reached us first (key, paste, blur, next composition…) must not see
+ *  the editor half-way out of a composition. */
+function flushComposition(d: EventsDeps, s: EventState): void {
+  if (s.flushTimer === null) return;
+  clearTimeout(s.flushTimer);
+  s.flushTimer = null;
+  endComposition(d, s);
+}
+
 function onInput(d: EventsDeps, s: EventState, ev: Event): void {
   const { state, ops, rec } = d;
   const preSel = d.takePreSel();
@@ -75,10 +100,22 @@ function onInput(d: EventsDeps, s: EventState, ev: Event): void {
   rec.reconcileRecord(kind, closed ?? undefined, undefined, preSel);
 }
 
-function onKeydown(d: EventsDeps, ev: Event): void {
-  const { doc, ops, history } = d;
+function onBeforeInput(d: EventsDeps, ev: Event): void {
+  const { el, doc, state, ops, markPreEdit } = d;
+  markPreEdit();
+  const e = ev as InputEvent;
+  // The iOS keyboard fires no keydown for Backspace — the first-block
+  // rule (§6.4) runs from beforeinput instead.
+  if (e.inputType !== 'deleteContentBackward' || e.isComposing || state.composingBlock !== null)
+    return;
+  const sel = activeSelection(el, doc);
+  if (sel && sel.isCollapsed && ops.handleBackspace()) ev.preventDefault();
+}
+
+function onKeydown(d: EventsDeps, s: EventState, ev: Event): void {
+  const { doc, ops, history, state } = d;
   const e = ev as KeyboardEvent;
-  if (e.isComposing) return; // composition keys belong to the browser (§6.3)
+  if (e.isComposing || e.keyCode === 229) return; // composition keys belong to the browser (§6.3)
   const mod = e.metaKey || e.ctrlKey;
   // Block native formatting shortcuts on the fallback
   // (contenteditable="true") path — inserted <b>/<i> would survive in
@@ -89,15 +126,22 @@ function onKeydown(d: EventsDeps, ev: Event): void {
   }
   if (mod && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
     e.preventDefault();
+    flushComposition(d, s);
     if (e.shiftKey) history.redo();
     else history.undo();
     return;
   }
   if (mod && (e.key === 'y' || e.key === 'Y')) {
     e.preventDefault();
+    flushComposition(d, s);
     history.redo();
     return;
   }
+  // A composition in flight owns the editing keys (its confirm key among
+  // them); a merely pending flush is settled first so the key acts on
+  // the committed text.
+  if (s.flushTimer !== null) flushComposition(d, s);
+  else if (state.composingBlock !== null) return;
   if (e.key === 'Enter') {
     e.preventDefault();
     ops.handleEnter();
@@ -123,6 +167,7 @@ function onKeydown(d: EventsDeps, ev: Event): void {
 
 function insertPlainText(d: EventsDeps, s: EventState, text: string): void {
   if (!text) return;
+  flushComposition(d, s);
   s.pendingKind = 'paste';
   d.ops.insertText(text);
 }
@@ -143,6 +188,9 @@ function onDrop(d: EventsDeps, s: EventState, ev: Event): void {
 
 function onCompositionStart(d: EventsDeps, s: EventState, ev: Event): void {
   const { state, caret } = d;
+  // The previous composition's confirm command is long done once a new
+  // one starts — settle it before this start is snapshotted.
+  flushComposition(d, s);
   // Identify the composing block: event target first, else the current
   // selection. Both failing (-1) defers everything until the
   // composition ends — safety first (§6.3).
@@ -156,9 +204,11 @@ function onCompositionStart(d: EventsDeps, s: EventState, ev: Event): void {
 }
 
 // Safety net for focus leaving mid-composition (missed
-// compositionend): record the composition unit by the same rule.
+// compositionend, or a flush still pending): record the composition
+// unit by the same rule.
 function onBlur(d: EventsDeps, s: EventState): void {
-  if (d.state.composingBlock !== null) endComposition(d, s);
+  if (s.flushTimer !== null) flushComposition(d, s);
+  else if (d.state.composingBlock !== null) endComposition(d, s);
 }
 
 /**
@@ -243,8 +293,8 @@ function createWidgetCaretNormalizer({
 }
 
 export function createEvents(deps: EventsDeps) {
-  const { el, markPreEdit } = deps;
-  const s: EventState = { pendingKind: null, compStart: null };
+  const { el } = deps;
+  const s: EventState = { pendingKind: null, compStart: null, flushTimer: null };
   const listeners: Array<[string, EventListener]> = [];
   const on = (type: string, fn: EventListener) => {
     el.addEventListener(type, fn);
@@ -253,22 +303,25 @@ export function createEvents(deps: EventsDeps) {
 
   // Last point where the caret is still where the user left it
   // (native typing fires this before the mutation).
-  on('beforeinput', markPreEdit);
+  on('beforeinput', (ev) => onBeforeInput(deps, ev));
   on('input', (ev) => onInput(deps, s, ev));
-  on('keydown', (ev) => onKeydown(deps, ev));
+  on('keydown', (ev) => onKeydown(deps, s, ev));
   on('paste', (ev) => onPaste(deps, s, ev));
   on('drop', (ev) => onDrop(deps, s, ev));
   on('compositionstart', (ev) => onCompositionStart(deps, s, ev));
-  on('compositionend', () => endComposition(deps, s));
+  on('compositionend', () => scheduleEnd(deps, s));
   on('blur', () => onBlur(deps, s));
 
   const widget = createWidgetCaretNormalizer(deps);
 
   return {
+    flushComposition: () => flushComposition(deps, s),
     destroy: () => {
       for (const [type, fn] of listeners) el.removeEventListener(type, fn);
       listeners.length = 0;
       widget.destroy();
+      if (s.flushTimer !== null) clearTimeout(s.flushTimer);
+      s.flushTimer = null;
       s.compStart = null;
       s.pendingKind = null;
     },

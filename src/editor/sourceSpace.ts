@@ -49,6 +49,33 @@ export function readSource(el: Element): string {
   return el.textContent!;
 }
 
+/** Tags the renderer emits as root-level blocks (DIV is the hr). */
+const ROOT_BLOCK_TAGS = /^(?:P|H[1-6]|UL|OL|BLOCKQUOTE|PRE|DIV)$/;
+
+export function isRootBlock(n: Node): boolean {
+  return n.nodeType === 1 && ROOT_BLOCK_TAGS.test((n as Element).tagName);
+}
+
+/** Root structure → block sources. Non-block children (text nodes, <br>,
+ *  inline elements the browser put outside any block) fold into the
+ *  preceding block's source, or open a leading paragraph when there is
+ *  none — otherwise the next rebuild would silently drop them. */
+export function foldRoot(el: HTMLElement): { sources: string[]; stray: boolean } {
+  const sources: string[] = [];
+  let stray = false;
+  for (const c of Array.from(el.childNodes)) {
+    if (isRootBlock(c)) {
+      sources.push(readSource(c as Element));
+      continue;
+    }
+    if (c.nodeType === 8 || (c.nodeType === 3 && !c.textContent)) continue;
+    stray = true;
+    if (sources.length) sources[sources.length - 1] += c.textContent ?? '';
+    else sources.push(c.textContent ?? '');
+  }
+  return { sources, stray };
+}
+
 /** Structural prefix of a line — quote ('>'·'> ') or list marker
  *  (indent included). */
 export const prefixOf = (line: string): string =>

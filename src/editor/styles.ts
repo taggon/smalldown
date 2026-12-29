@@ -39,14 +39,18 @@ const STYLE_NAMES = [
 /** A valid style name — usable as a styles map key. */
 export type StyleName = (typeof STYLE_NAMES)[number];
 
-/** Flat rules — name: logical name, sel: pseudo-selector on the class. */
-const RULES: ReadonlyArray<{ name: StyleName; sel?: string; decl: string }> = [
+/** Flat rules — name: logical name, sel: pseudo-selector on the class,
+ *  media: wrapper for an environment-specific override. */
+const RULES: ReadonlyArray<{ name: StyleName; sel?: string; media?: string; decl: string }> = [
   {
     name: 'editor',
     decl:
       'position:relative;min-height:80px;padding:10px 12px;border:1px solid #d0d7de;border-radius:8px;outline:none;cursor:text;font-size:14px;line-height:1.6;overflow-wrap:break-word;white-space:pre-wrap',
   },
   { name: 'editor', sel: ':focus', decl: 'border-color:#0969da' },
+  // iOS Safari zooms into a focused editable under 16px and never zooms
+  // back out.
+  { name: 'editor', media: '(pointer: coarse)', decl: 'font-size:16px' },
   { name: 'block', decl: 'margin:0 0 4px' },
   { name: 'block', sel: ':last-child', decl: 'margin-bottom:0' },
   // Headings: typography distinct from plain blocks — sizes step 1.75em
@@ -97,9 +101,10 @@ export const styles: Record<StyleName, string> = Object.fromEntries(
 export type EditorStyles = typeof styles;
 
 /** Flat stylesheet — each rule is one class (+pseudo) selector. */
-export const STYLESHEET: string = RULES.map(
-  (r) => `.${cls(r.name)}${r.sel ?? ''}{${r.decl}}`,
-).join('');
+export const STYLESHEET: string = RULES.map((r) => {
+  const rule = `.${cls(r.name)}${r.sel ?? ''}{${r.decl}}`;
+  return r.media ? `@media ${r.media}{${rule}}` : rule;
+}).join('');
 
 // One <style> per root node — a shadow tree needs its own copy, since
 // document-head CSS does not reach into ShadowRoots.

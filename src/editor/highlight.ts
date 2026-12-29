@@ -1,6 +1,6 @@
 import type { Caret } from './caret';
 import { styles } from './styles';
-import { activeSelection } from './selection';
+import { activeSelection, setRange } from './selection';
 
 /** Body span of a PRE (pure function). */
 export function codeBodyOf(pre: HTMLElement): HTMLElement | null {
@@ -81,8 +81,7 @@ function applyHtml(d: HighlightDeps, pre: HTMLElement, code: string, html: strin
     const r = doc.createRange();
     r.setStart(ps.node, Math.max(0, ps.offset));
     r.setEnd(pe.node, Math.max(0, pe.offset));
-    sel.removeAllRanges();
-    sel.addRange(r);
+    setRange(sel, r);
   }
 }
 

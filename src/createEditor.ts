@@ -272,8 +272,16 @@ export function createEditor(el: HTMLElement, opts: EditorOptions = {}): Editor 
       changeCallbacks.add(cb);
       return () => changeCallbacks.delete(cb);
     },
-    undo: history.undo,
-    redo: history.redo,
+    // A composition flush may be pending (§6.3) — settle it so the undo
+    // sees the committed text instead of being refused as mid-composition.
+    undo: () => {
+      events.flushComposition();
+      return history.undo();
+    },
+    redo: () => {
+      events.flushComposition();
+      return history.redo();
+    },
     canUndo: history.canUndo,
     canRedo: history.canRedo,
     destroy() {

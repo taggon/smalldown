@@ -1,6 +1,11 @@
-import { isContainerTag, readSource } from './sourceSpace';
+import {
+  isContainerTag,
+  isRootBlock,
+  readSource,
+  srcOffOf,
+} from './sourceSpace';
 import { styles } from './styles';
-import { activeSelection } from './selection';
+import { activeSelection, setRange } from './selection';
 
 // ---- Pure helpers (module scope) ------------------------------------------
 
@@ -129,8 +134,36 @@ export function createCaret({ el, doc }: { el: HTMLElement; doc: Document }) {
     const r = doc.createRange();
     r.setStart(p.node, Math.max(0, p.offset));
     r.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(r);
+    setRange(sel, r);
+  }
+
+  /** Absolute offset of the live caret over the folded root structure
+   *  (root-level non-block content included), null when outside. */
+  function caretAbs(): number | null {
+    const sel = activeSelection(el, doc);
+    if (!sel || sel.rangeCount === 0) return null;
+    const r = sel.getRangeAt(0);
+    const node = r.startContainer;
+    let child: Node | null = node;
+    if (node === el) child = el.childNodes[r.startOffset] ?? null; // seat before that child, or past the last
+    else {
+      while (child && child.parentNode !== el) child = child.parentNode;
+      if (!child) return null;
+    }
+    let abs = 0;
+    let entries = 0;
+    for (const c of Array.from(el.childNodes)) {
+      if (c === child) break;
+      const block = isRootBlock(c);
+      const len = (block ? readSource(c as Element) : c.textContent)?.length ?? 0;
+      if (!block && !len) continue; // comment / empty text — no entry
+      abs += len + (block && entries ? 1 : 0);
+      entries++;
+    }
+    if (!child) return abs;
+    const src = isRootBlock(child) ? readSource(child as Element) : (child.textContent ?? '');
+    const domOff = node === el ? 0 : textOffsetTo(child, node, r.startOffset);
+    return abs + srcOffOf(src, domOff, (child as Element).tagName === 'PRE');
   }
 
   /**
@@ -174,6 +207,7 @@ export function createCaret({ el, doc }: { el: HTMLElement; doc: Document }) {
     blockIndexOf,
     caretLine,
     caretInfo,
+    caretAbs,
     pointAt,
     setCaret,
     preBodyEnd,

@@ -2,7 +2,7 @@ import type { Parser } from '../createParser';
 import type { Caret } from './caret';
 import type { Reconcile } from './reconcile';
 import { isContainerTag, isListTag, prefixOf, nextPrefix, readSource } from './sourceSpace';
-import { activeSelection } from './selection';
+import { activeSelection, setRange } from './selection';
 
 /**
  * Key-driven edits: Enter/Backspace/Tab, text insertion, input
@@ -82,8 +82,7 @@ function insertText(d: EditDeps, text: string): void {
     r.deleteContents();
     r.insertNode(doc.createTextNode(text));
     r.collapse(false);
-    sel.removeAllRanges();
-    sel.addRange(r);
+    setRange(sel, r);
   }
   el.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -100,8 +99,7 @@ function handleEnter(d: EditDeps): void {
     const c = doc.createRange();
     c.setStart(r.startContainer, r.startOffset);
     c.collapse(true);
-    sel0.removeAllRanges();
-    sel0.addRange(c);
+    setRange(sel0, c);
   }
   const cl = caret.caretLine();
   if (!cl) {
@@ -363,8 +361,7 @@ function indentLines(d: EditDeps, s: LinePos, e: LinePos, shift: boolean, collap
       const r = doc.createRange();
       r.setStart(ps.node, Math.max(0, ps.offset));
       r.setEnd(pe.node, Math.max(0, pe.offset));
-      sel.removeAllRanges();
-      sel.addRange(r);
+      setRange(sel, r);
     }
   }
   return true;
@@ -417,7 +414,8 @@ function autoCloseFence(d: EditDeps, sources: string[]): string[] | null {
   // nothing to guard and we would only pollute the value.
   if (!parser.options.codeBlock) return null;
   for (let i = 0; i < sources.length; i++) {
-    const dom = el.children[i] as HTMLElement;
+    const dom = el.children[i] as HTMLElement | undefined;
+    if (!dom) continue; // root-level content — reconcile rebuilds first
     const s = sources[i]!;
     if (dom.tagName === 'PRE') {
       const lines = s.split('\n');
@@ -475,8 +473,7 @@ function handleLineNav(d: EditDeps, home: boolean, shift: boolean): boolean {
     const r = doc.createRange();
     r.setStart(f.node, Math.max(0, f.offset));
     r.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(r);
+    setRange(sel, r);
   }
   return true;
 }

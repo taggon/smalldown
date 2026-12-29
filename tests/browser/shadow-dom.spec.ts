@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { createEditor } from '../../src/createEditor';
 import { createParser } from '../../src/createParser';
+import { activeSelection } from '../../src/editor/selection';
 import type { Editor } from '../../src/createEditor';
 
 /**
@@ -11,12 +12,16 @@ import type { Editor } from '../../src/createEditor';
  * the shadow-aware selection path on a real engine.
  */
 
+let mounted: Editor | null = null;
+
 function mountShadow(value = ''): {
   wrap: HTMLElement;
   shadow: ShadowRoot;
   host: HTMLElement;
   editor: Editor;
 } {
+  mounted?.destroy();
+  mounted = null;
   document.body.innerHTML = '';
   const wrap = document.createElement('div');
   wrap.id = 'shadow-wrap';
@@ -28,17 +33,15 @@ function mountShadow(value = ''): {
     parser: createParser({ codeBlock: true, strikethrough: true }),
     value,
   });
+  mounted = editor;
   return { wrap, shadow, host, editor };
 }
 
-/** Selection of the tree the editor lives in. */
+/** Selection of the tree the editor lives in — resolved the way the
+ *  editor resolves it (WebKit exposes shadow-internal positions only
+ *  through getComposedRanges). */
 function selOf(host: HTMLElement): Selection {
-  const root = host.getRootNode();
-  const sel =
-    root instanceof ShadowRoot
-      ? (root as ShadowRoot & { getSelection?: () => Selection | null }).getSelection?.()
-      : null;
-  return sel ?? document.getSelection()!;
+  return activeSelection(host, host.ownerDocument)!;
 }
 
 /** Caret offset in whole-editor text totals ('OUTSIDE' when not inside). */
@@ -92,5 +95,21 @@ describe('browser: shadow DOM embedding', () => {
     await userEvent.type(host, '> quote');
     expect(editor.getValue()).toBe('plain\n> quote');
     expect(caretTotal(host)).toBe(domTextTotal(host));
+  });
+
+  it('a selection inside the shadow tree survives a re-render (WebKit: composed ranges + setBaseAndExtent)', async () => {
+    const { host, editor } = mountShadow('**bold** tail');
+    host.focus();
+    const text = host.querySelector('strong')!.childNodes[1]!; // 'bold' — addRange drops inner nodes on WebKit
+    getSelection()!.setBaseAndExtent(text, 0, text, 4);
+    const sel = selOf(host);
+    expect(sel.isCollapsed).toBe(false);
+    expect([sel.anchorNode, sel.anchorOffset, sel.focusOffset]).toEqual([text, 0, 4]);
+    await userEvent.keyboard('X'); // replaces the selection, then the block re-renders
+    expect(editor.getValue()).toBe('**X** tail');
+    const s = selOf(host);
+    expect(s.isCollapsed).toBe(true);
+    expect(s.anchorNode?.textContent).toBe('X');
+    expect(s.anchorOffset).toBe(1);
   });
 });

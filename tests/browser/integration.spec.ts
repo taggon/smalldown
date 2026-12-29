@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createParser } from '../../src/createParser';
 import { styles } from '../../src/editor/styles';
-import { caretAt, focusEditor, keys, mount, selectRange, type } from './helpers';
+import { caretAt, caretOffset, focusEditor, isWebKit, keys, mount, selectRange, type } from './helpers';
 
 /** Paste/styles/minimal splice (keyed)/syntax highlight — the real DOM
  *  and real events layer. */
@@ -123,7 +123,7 @@ describe('browser: image widget', () => {
     expect(host.getAttribute('contenteditable')).toBe('false');
     caretAt(host, 0, 3);
     await keys.char('x');
-    await keys.backspace();
+    if (!isWebKit) await keys.backspace(); // history-back in Playwright's WebKit
     expect(editor.getValue()).toBe('lock me'); // nothing changed
     editor.setReadonly(false);
     caretAt(host, 0, 3);
@@ -145,6 +145,29 @@ describe('browser: image widget', () => {
     await keys.backspace();
     expect(editor.getValue()).toBe(' 뒤'); // the whole image source deleted
     expect(host.querySelector('img')).toBe(null); // widget gone with it
+  });
+});
+
+describe('browser: root-level content (§6.2)', () => {
+  it('text left outside the blocks folds in, caret follows, typing continues there', async () => {
+    const { host, editor } = mount({ value: 'a' });
+    focusEditor(host);
+    // as if a browser edit had landed on the root instead of inside <p>
+    const t = document.createTextNode('**b**');
+    host.appendChild(t);
+    const r = document.createRange();
+    r.setStart(t, 5);
+    r.collapse(true);
+    const s = getSelection()!;
+    s.removeAllRanges();
+    s.addRange(r);
+    host.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(editor.getValue()).toBe('a**b**');
+    expect(host.childNodes.length).toBe(1);
+    expect(host.querySelector('strong')?.textContent).toBe('**b**');
+    expect(await caretOffset(host)).toBe(6); // end of the merged block
+    await keys.char('!');
+    expect(editor.getValue()).toBe('a**b**!');
   });
 });
 
