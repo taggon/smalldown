@@ -8,6 +8,8 @@ export default defineConfig({
   test: {
     coverage: {
       provider: 'v8',
+      // lcov is what Codecov reads; html/text are for local runs.
+      reporter: ['text', 'html', 'lcov'],
       include: ['src/**'],
       // demo page, re-export barrel, type-only module — not library code
       exclude: ['src/main.ts', 'src/index.ts', 'src/ast.ts'],
