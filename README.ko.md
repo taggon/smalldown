@@ -6,6 +6,7 @@
 [![gzip size](https://img.shields.io/badge/gzip-11%20KB-2ea44f)](#smalldown을-쓰는-이유)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](https://www.npmjs.com/package/smalldown)
 [![license](https://img.shields.io/npm/l/smalldown)](./LICENSE)
+[![codecov](https://codecov.io/gh/taggon/smalldown/graph/badge.svg)](https://codecov.io/gh/taggon/smalldown)
 
 짧은 글을 위한 작은 마크다운 에디터: 블로그 댓글, 이슈 설명, 커밋 메시지.
 
@@ -225,6 +226,7 @@ document.head.insertAdjacentHTML(
 npm test             # 단위 테스트 + 브라우저 테스트
 npm run test:unit    # happy-dom
 npm run test:browser # 실제 Chromium과 WebKit
+npm run test:coverage # 단위 + Chromium, 커버리지 게이트 포함
 ```
 
 ## 라이선스

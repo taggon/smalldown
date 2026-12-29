@@ -6,6 +6,7 @@
 [![gzip size](https://img.shields.io/badge/gzip-11%20KB-2ea44f)](#why-smalldown)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](https://www.npmjs.com/package/smalldown)
 [![license](https://img.shields.io/npm/l/smalldown)](./LICENSE)
+[![codecov](https://codecov.io/gh/taggon/smalldown/graph/badge.svg)](https://codecov.io/gh/taggon/smalldown)
 
 A small markdown editor for short writing: blog comments, issue
 descriptions, commit messages.
@@ -231,6 +232,7 @@ document.head.insertAdjacentHTML(
 npm test             # unit tests + browser tests
 npm run test:unit    # happy-dom
 npm run test:browser # real Chromium and WebKit
+npm run test:coverage # unit + Chromium, with the coverage gate
 ```
 
 ## License
