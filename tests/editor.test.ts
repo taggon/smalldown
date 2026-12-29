@@ -17,6 +17,9 @@ function firstBlock(el: HTMLElement) {
   return el.firstElementChild as HTMLElement;
 }
 
+/** The composition-end flush lands on the next task (§6.3). */
+const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+
 describe('createEditor', () => {
   let el: HTMLElement;
   beforeEach(() => {
@@ -148,7 +151,7 @@ describe('createEditor', () => {
     expect((el.children[0] as HTMLElement).textContent).toBe('>x');
   });
 
-  it('IME composition defers patching until it ends (per block)', () => {
+  it('IME composition defers patching until it ends (per block)', async () => {
     createEditor(el, { parser: full(), value: '한글 블록\n\nplain' });
     const b1 = el.children[0] as HTMLElement;
     const b2 = el.children[1] as HTMLElement;
@@ -159,12 +162,17 @@ describe('createEditor', () => {
     expect(b1.querySelector('strong')).toBeNull();
     expect(el.children[0]).toBe(b1);
     b1.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-    // after compositionend: applied — element may be replaced now
+    // compositionend itself stays off the DOM — the browser's confirm
+    // command is still running (WebKit fires it mid-command)
+    expect(el.children[0]).toBe(b1);
+    expect(b1.querySelector('strong')).toBeNull();
+    await tick();
+    // next task: applied — element may be replaced now
     expect(el.children[0]!.querySelector('strong')).toBeTruthy();
     expect(el.children[1]).toBe(b2);
   });
 
-  it('compositionstart on a text node still protects the composed block (real IME flow)', () => {
+  it('compositionstart on a text node still protects the composed block (real IME flow)', async () => {
     createEditor(el, { parser: full(), value: '여기에 한글' });
     const b1 = el.children[0] as HTMLElement;
     b1.textContent = '여기에 한글**굵**';
@@ -178,10 +186,11 @@ describe('createEditor', () => {
     textNode.dispatchEvent(
       new CompositionEvent('compositionend', { bubbles: true }),
     );
+    await tick();
     expect(el.children[0]!.querySelector('strong')).toBeTruthy();
   });
 
-  it('compositionstart on the editor root also defers rerender mid-composition (CDP IME regression)', () => {
+  it('compositionstart on the editor root also defers rerender mid-composition (CDP IME regression)', async () => {
     createEditor(el, { parser: full(), value: '대상 블록' });
     const b1 = el.children[0] as HTMLElement;
     b1.textContent = '대상 블록**굵**';
@@ -191,7 +200,66 @@ describe('createEditor', () => {
     expect(el.children[0]).toBe(b1); // block not replaced
     expect(b1.querySelector('strong')).toBeNull();
     el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    await tick();
     expect(el.children[0]!.querySelector('strong')).toBeTruthy();
+  });
+
+  it('a trailing input after compositionend (WebKit confirm order) is still composition', async () => {
+    const ed = createEditor(el, { parser: full(), value: '' });
+    const p = el.children[0] as HTMLElement;
+    p.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    // marked text lands
+    p.textContent = '**굵';
+    setSel(p.firstChild!, 3);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    // WebKit: compositionend → the confirm command's final mutation + input
+    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    p.firstChild!.textContent = '**굵**';
+    setSel(p.firstChild!, 5);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    // the value moves along, the rendering waits for the flush
+    expect(ed.getValue()).toBe('**굵**');
+    expect(el.querySelector('strong')).toBeNull();
+    expect(ed.canUndo()).toBe(false); // recorded at the flush, not before
+    await tick();
+    expect(el.querySelector('strong')?.textContent).toBe('**굵**');
+    expect(ed.canUndo()).toBe(true);
+    expect(ed.undo()).toBe(true); // composition + its trailing input: one unit
+    expect(ed.getValue()).toBe('');
+  });
+
+  it('an editing key during a pending flush settles it first', async () => {
+    const ed = createEditor(el, { parser: full(), value: '' });
+    const p = el.children[0] as HTMLElement;
+    p.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    p.textContent = '한글';
+    setSel(p.firstChild!, 2);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    // Enter before the timer: the composition is committed, then the key
+    // acts on the committed text
+    el.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+    expect(ed.getValue()).toBe('한글\n');
+    expect(el.children.length).toBe(2);
+    expect((el.children[0] as HTMLElement).textContent).toBe('한글');
+    await tick(); // nothing left to flush
+    expect(ed.getValue()).toBe('한글\n');
+    expect(el.children.length).toBe(2);
+  });
+
+  it('a keydown while a composition is in flight is left to the IME (§6.3)', () => {
+    const ed = createEditor(el, { parser: full(), value: 'a' });
+    el.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+    const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false); // not ours to block
+    const kc = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    Object.defineProperty(kc, 'keyCode', { value: 229 });
+    el.dispatchEvent(kc);
+    expect(kc.defaultPrevented).toBe(false);
+    expect(ed.getValue()).toBe('a');
   });
 
   it('a block not being composed still applies on the same input (§6.3 per-block rule)', () => {
@@ -790,6 +858,33 @@ describe('list nesting (Tab / Shift+Tab / indentation)', () => {
     expect(ed.getValue()).toBe('- a\n- b');
   });
 
+  it('iOS: no keydown for Backspace — the first-block rule also runs from beforeinput', () => {
+    const ed = createEditor(el, { parser: full(), value: '- a\n  - b' });
+    const ul = el.children[0] as HTMLElement;
+    setSel(ul.children[1]!.firstChild!, 0);
+    const ev = new InputEvent('beforeinput', {
+      inputType: 'deleteContentBackward',
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true); // native deletion blocked, our rule applied
+    expect(ed.getValue()).toBe('- a\n- b');
+  });
+
+  it('beforeinput Backspace elsewhere is left to the browser', () => {
+    const ed = createEditor(el, { parser: full(), value: 'a\nb' });
+    setSel((el.children[1] as HTMLElement).firstChild!, 0);
+    const ev = new InputEvent('beforeinput', {
+      inputType: 'deleteContentBackward',
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(ed.getValue()).toBe('a\nb');
+  });
+
   it('quotes are unaffected by indentation (Tab ignored)', () => {
     const ed = createEditor(el, { parser: full(), value: '> a\n> b' });
     const bq = el.children[0] as HTMLElement;
@@ -1078,6 +1173,18 @@ describe('bulk Tab indentation (code blocks · multi-line selections)', () => {
     expect(s2.anchorNode?.nodeType).toBe(3);
     expect(s2.anchorNode === span).toBe(false);
     expect((s2.anchorNode?.textContent ?? '').endsWith('앞 ')).toBe(true);
+    // seats on the paragraph next to the widget: arriving from the text
+    // before it, (p,1) steps forward into the raw source; coming from inside
+    // the source, (p,2) steps out to the text after the image
+    setSel(p, 1);
+    document.dispatchEvent(new Event('selectionchange'));
+    const s3 = document.getSelection()!;
+    expect(s3.anchorNode?.textContent?.startsWith('![alt]')).toBe(true);
+    expect(s3.anchorOffset).toBe(1);
+    setSel(p, 2);
+    document.dispatchEvent(new Event('selectionchange'));
+    const s4 = document.getSelection()!;
+    expect(s4.anchorNode?.textContent).toBe(' 뒤');
   });
 
   it('paste/drop: empty text is a no-op', () => {
@@ -1428,7 +1535,7 @@ describe('bulk Tab indentation (code blocks · multi-line selections)', () => {
     }
   });
 
-  it('structural changes during composition are deferred until it ends', () => {
+  it('structural changes during composition are deferred until it ends', async () => {
     const ed = createEditor(el, { parser: full(), value: 'a\n- b' });
     const p0 = el.children[0] as HTMLElement;
     setSel(p0.firstChild!, 1);
@@ -1438,6 +1545,8 @@ describe('bulk Tab indentation (code blocks · multi-line selections)', () => {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     expect(el.children.length).toBe(2); // rebuild deferred (§6.3)
     el.dispatchEvent(new Event('compositionend'));
+    expect(el.children.length).toBe(2);
+    await tick();
     expect(ed.getValue()).toBe('- x\n- b');
     expect(el.children.length).toBe(1);
   });
@@ -1747,7 +1856,7 @@ describe('undo/redo', () => {
     expect(el.hasAttribute('aria-readonly')).toBe(false);
   });
 
-  it('a reset requested mid-composition applies the value and drops history at the end', () => {
+  it('a reset requested mid-composition applies the value and drops history at the end', async () => {
     const ed = createEditor(el, { parser: full(), value: 'draft' });
     // composition on the first block defers external sets (§6.3)
     const p0 = el.children[0] as HTMLElement;
@@ -1755,6 +1864,7 @@ describe('undo/redo', () => {
     ed.reset('done');
     expect(ed.getValue()).toBe('draft'); // deferred
     p0.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    await tick();
     expect(ed.getValue()).toBe('done');
     expect(ed.canUndo()).toBe(false); // history dropped after flush
   });
@@ -1770,11 +1880,12 @@ describe('undo/redo', () => {
     expect(seen).toEqual(['x']);
   });
 
-  it('compositionend without compositionstart still syncs the value', () => {
+  it('compositionend without compositionstart still syncs the value', async () => {
     const seen: string[] = [];
     const ed = createEditor(el, { parser: full(), value: 'a', onChange: (v) => seen.push(v) });
     (el.children[0] as HTMLElement).textContent = 'ab';
     el.dispatchEvent(new Event('compositionend'));
+    await tick();
     expect(ed.getValue()).toBe('ab');
     expect(seen).toEqual(['ab']);
   });
@@ -2026,13 +2137,15 @@ describe('review-driven bug fixes (2026-09-22)', () => {
     expect((el.children[0] as HTMLElement).textContent).toBe('가나다');
   });
 
-  it('setValue during composition is deferred and applied at the end', () => {
+  it('setValue during composition is deferred and applied at the end', async () => {
     const ed = createEditor(el, { parser: full(), value: 'a' });
     el.dispatchEvent(new Event('compositionstart', { bubbles: true }));
     type('aㅎ');
     ed.setValue('외부값');
     expect(ed.getValue()).toBe('aㅎ'); // still the DOM state
     el.dispatchEvent(new Event('compositionend', { bubbles: true }));
+    expect(ed.getValue()).toBe('aㅎ');
+    await tick();
     expect(ed.getValue()).toBe('외부값');
     expect(ed.canUndo()).toBe(true);
   });
@@ -2456,5 +2569,115 @@ describe('fence auto-close skip-over', () => {
       value: '```\nx\n```\n\n```', // code block + empty paragraph + new fence (separate)
     });
     expect(ed.getValue()).toBe('```\nx\n```\n\n```');
+  });
+});
+
+describe('root-level content outside blocks (§6.2)', () => {
+  let el: HTMLElement;
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    el = document.createElement('div');
+    document.body.appendChild(el);
+  });
+  const caret = () => {
+    const s = document.getSelection()!;
+    const node = s.anchorNode!;
+    const block = node.nodeType === 1 ? node : node.parentElement!;
+    const root = Array.from(el.children).find((c) => c === block || c.contains(node))!;
+    const r = document.createRange();
+    r.selectNodeContents(root);
+    r.setEnd(node, s.anchorOffset);
+    return [Array.prototype.indexOf.call(el.children, root), r.toString().length] as const;
+  };
+
+  it('text a browser edit left on the root after the last block folds into it', () => {
+    const ed = createEditor(el, { parser: full(), value: 'a' });
+    const t = document.createTextNode('**b**');
+    el.appendChild(t);
+    setSel(t, 5);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(ed.getValue()).toBe('a**b**');
+    expect(el.childNodes.length).toBe(1); // folded into the block, nothing left on the root
+    expect(el.children[0]!.querySelector('strong')).toBeTruthy(); // and rendered
+    expect(caret()).toEqual([0, 6]); // caret followed the text
+  });
+
+  it('leading root text opens the first paragraph; the caret stays inside it', () => {
+    const ed = createEditor(el, { parser: full(), value: 'a\nb' });
+    const t = document.createTextNode('x');
+    el.insertBefore(t, el.firstChild);
+    setSel(t, 1);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(ed.getValue()).toBe('x\na\nb');
+    expect(caret()).toEqual([0, 1]);
+  });
+
+  it('comments and empty text on the root are skipped; (el, k) seats map onto the fold', () => {
+    const ed = createEditor(el, { parser: full(), value: 'a\nb' });
+    const pb = el.children[1] as HTMLElement;
+    el.insertBefore(document.createComment('c'), pb);
+    el.insertBefore(document.createTextNode(''), pb);
+    el.insertBefore(document.createTextNode('x'), pb);
+    setSel(el, 4); // before the second block: a, comment, empty, x, p
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(ed.getValue()).toBe('ax\nb');
+    expect(caret()).toEqual([0, 2]); // end of the merged first block
+  });
+
+  it('a seat past the last root child maps to the end of the folded value', () => {
+    const ed = createEditor(el, { parser: full(), value: 'a' });
+    el.appendChild(document.createTextNode('z'));
+    setSel(el, 2); // after everything
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(ed.getValue()).toBe('az');
+    expect(caret()).toEqual([0, 2]);
+  });
+});
+
+describe('delegated Backspace, highlight on structural renders', () => {
+  let el: HTMLElement;
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    el = document.createElement('div');
+    document.body.appendChild(el);
+  });
+
+  it('Backspace on a first-line quote that lost its marker is delegated', () => {
+    createEditor(el, { parser: full(), value: '> a' });
+    const line = (el.children[0] as HTMLElement).children[0] as HTMLElement;
+    line.textContent = 'a'; // the '>' was deleted natively; block is still a quote
+    const r = document.createRange();
+    r.setStart(line, 0);
+    r.collapse(true);
+    const s = document.getSelection()!;
+    s.removeAllRanges();
+    s.addRange(r);
+    const ev = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false); // nothing of ours to undo here
+  });
+
+  it('setValue and paste into a code block request an immediate highlight', () => {
+    const calls: string[] = [];
+    const ed = createEditor(el, {
+      parser: full(),
+      value: 'plain',
+      syntaxHighlight: (code) => {
+        calls.push(code);
+        return `<i>${code}</i>`;
+      },
+    });
+    ed.setValue('```\nlet x\n```'); // full rebuild
+    expect(calls).toEqual(['let x']);
+    ed.setValue('a');
+    setSel((el.children[0] as HTMLElement).firstChild!, 1);
+    const dt = {
+      getData: (t: string) => (t === 'text/plain' ? '\n```\ny\n```' : ''),
+    };
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: dt });
+    el.dispatchEvent(paste); // keyed splice inserts the code block
+    expect(ed.getValue()).toBe('a\n```\ny\n```');
+    expect(calls).toEqual(['let x', 'y']);
   });
 });

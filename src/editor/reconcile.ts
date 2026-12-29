@@ -11,9 +11,9 @@ import {
   absOf,
   blockTag,
   domOffOf,
+  foldRoot,
   locateAbs,
   normalize,
-  readSource,
   srcOffOf,
 } from './sourceSpace';
 
@@ -48,8 +48,12 @@ function sameSources(a: string[], b: string[]): boolean {
  * factory only binds them.
  */
 
+function readFolded(d: RecDeps): ReturnType<typeof foldRoot> {
+  return foldRoot(d.el);
+}
+
 function readStructure(d: RecDeps): string[] {
-  return Array.from(d.el.children).map(readSource);
+  return readFolded(d).sources;
 }
 
 /** Full rebuild. caretAbs is an absolute source-space offset from
@@ -168,7 +172,21 @@ function applySnapshot(d: RecDeps, snap: Snapshot): void {
  */
 function reconcile(d: RecDeps, override?: string[], caretHint?: CaretHint): boolean {
   const { el, state, parser, caret, highlight, extraClasses } = d;
-  const domSources = readStructure(d);
+  const prevValue = state.value;
+  const folded = readFolded(d);
+  const domSources = folded.sources;
+  // Root-level non-block content (a browser edit that landed outside the
+  // blocks) folds into the sources and forces a rebuild, so the value never
+  // silently diverges from what is on screen (§6.2). An override already
+  // carries the folded text and drives its own rebuild.
+  if (folded.stray && override === undefined) {
+    if (state.composingBlock !== null) return false; // applied at compositionend
+    const nb = normalize(parser.parse(domSources.join('\n')).children);
+    rebuildAll(d, nb, caret.caretAbs());
+    setSources(state, nb.map((b) => b.source));
+    updateEmpty(d);
+    return state.value !== prevValue;
+  }
   // Fast path: DOM identical to the last render and nothing deferred
   // → skip parsing entirely. IME composition fires frequent inputs;
   // equal plaintext can't change parse results, so the O(document)
@@ -183,7 +201,6 @@ function reconcile(d: RecDeps, override?: string[], caretHint?: CaretHint): bool
   const sources = override ?? domSources;
   const value = sources.join('\n');
   const nb = normalize(parser.parse(value).children);
-  const prevValue = state.value;
   // An override that differs from the DOM (Enter/Backspace changed the
   // structure) forces a splice even at equal block counts — the caret
   // hint is relative to the new structure.

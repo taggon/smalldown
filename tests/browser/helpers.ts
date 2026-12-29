@@ -1,7 +1,7 @@
 /**
- * Browser test helpers — the test code runs inside a real Chromium page.
- * DOM manipulation is direct; key input goes through userEvent (trusted
- * events).
+ * Browser test helpers — the test code runs inside a real browser page
+ * (Chromium or WebKit). DOM manipulation is direct; key input goes
+ * through userEvent (trusted events).
  */
 import { userEvent } from 'vitest/browser';
 import { createEditor } from '../../src/createEditor';
@@ -11,16 +11,30 @@ import type { Editor } from '../../src/createEditor';
 export const full = () =>
   createParser({ heading: true, strikethrough: true, codeBlock: true, hr: true });
 
+/** WebKit: no ShadowRoot.getSelection (Chromium has it). Playwright's
+ *  WebKit maps Backspace on a focused non-editable element to history
+ *  back, which would tear the harness page down. */
+export const isWebKit =
+  typeof (ShadowRoot.prototype as ShadowRoot & { getSelection?: unknown }).getSelection !==
+  'function';
+
+let mounted: Editor | null = null;
+
 export function mount(opts: {
   value?: string;
   parser?: Parser;
   syntaxHighlight?: (code: string, lang: string) => string | null | Promise<string | null>;
 } = {}): { host: HTMLElement; editor: Editor } {
+  // Tear the previous editor down properly — dropping its host leaves the
+  // document-level selectionchange listener behind.
+  mounted?.destroy();
+  mounted = null;
   document.body.innerHTML = '';
   const host = document.createElement('div');
   host.id = 'host';
   document.body.appendChild(host);
   const editor = createEditor(host, { parser: opts.parser ?? full(), ...opts });
+  mounted = editor;
   return { host, editor };
 }
 
@@ -98,7 +112,12 @@ export function selectRange(
 export const keys = {
   enter: () => userEvent.keyboard('[Enter]'),
   backspace: () => userEvent.keyboard('[Backspace]'),
-  selectAll: () => userEvent.keyboard('{Meta>}[KeyA]{/Meta}'),
+  // Select-all is the browser's own shortcut: Cmd on macOS, Ctrl elsewhere
+  // (undo and the arrow keys below are the editor's, which takes either).
+  selectAll: () => {
+    const mod = /mac/i.test(navigator.platform) ? 'Meta' : 'Control';
+    return userEvent.keyboard(`{${mod}>}[KeyA]{/${mod}}`);
+  },
   undo: () => userEvent.keyboard('{Meta>}[KeyZ]{/Meta}'),
   end: () => userEvent.keyboard('[End]'),
   home: () => userEvent.keyboard('[Home]'),
