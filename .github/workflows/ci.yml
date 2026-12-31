@@ -34,5 +34,7 @@ jobs:
       - run: pnpm run test:coverage
       - uses: codecov/codecov-action@v7
         with:
-          # Public repo: tokenless upload. A Codecov outage must not block a merge.
+          # v5+ has no default for the token, and Codecov takes no tokenless
+          # upload on the default branch. An outage must not block a merge.
+          token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
