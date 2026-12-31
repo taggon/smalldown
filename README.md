@@ -1,214 +1,93 @@
+**English** | [한국어](README.ko.md)
+
 # smalldown
 
-A small markdown editor for small writing, comments, issue
-descriptions, commit messages.
+[![npm version](https://img.shields.io/npm/v/smalldown)](https://www.npmjs.com/package/smalldown)
+[![gzip size](https://img.shields.io/badge/gzip-11%20KB-2ea44f)](#why-smalldown)
+[![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](https://www.npmjs.com/package/smalldown)
+[![license](https://img.shields.io/npm/l/smalldown)](./LICENSE)
+[![codecov](https://codecov.io/gh/taggon/smalldown/graph/badge.svg)](https://codecov.io/gh/taggon/smalldown)
 
-It renders in place, so there's no Write/Preview toggle to click.
-Syntax markers (`**`, `- `, `> `) stay visible as dimmed symbols
-instead of vanishing when the cursor leaves the line: the text you
-see is the markdown you'll ship. Code blocks get highlighted, images
-render inline. 10 KB, zero dependencies.
+**A tiny Markdown editor for comments, issue descriptions, and commit messages.**
 
-**Try it live:** [taggon.github.io/smalldown](https://taggon.github.io/smalldown/)
-— a playground with every parser rule toggled on.
+See formatting as you type, without a preview tab. `**bold**` looks bold, the `**` stays visible, and your app gets Markdown back—not HTML.
 
-```js
-import { createParser, createEditor } from 'smalldown';
+**[Try the live playground →](https://taggon.github.io/smalldown/)** — every parser rule is on.
 
-const editor = createEditor(el, {
-  parser: createParser({ heading: false, strikethrough: true }),
-  placeholder: 'Write a comment…',
-  onChange: (v) => console.log(v),
-});
-```
-
-## Why it's different
-
-- **Round-trip guarantee.** Every block's `textContent` equals its
-  markdown source line. `getValue()` is never a re-render guess — what
-  the user sees is exactly what is saved.
-- **IME-safe.** Composition (Korean/Japanese/Chinese input) never
-  triggers DOM replacement mid-session. Composition blocks are deferred
-  and committed on `compositionend`; blur during composition is handled.
-- **Native where possible.** The editor edits as
-  `contenteditable="plaintext-only"` and intercepts only what the browser
-  gets wrong: Enter semantics, prefix Backspace, Tab indents, line
-  navigation inside lists/quotes. Everything else stays native, so
-  deletion, selection and caret behavior feel exactly like the platform.
-- **Minimal DOM churn.** Per-block rerender for content changes, a keyed
-  splice for structural ones — one Enter does not repaint the document,
-  and code highlighting survives edits without flicker.
-- **Small.** ~10 kB gzip, no dependencies. Tree-shakeable parser rules.
-- **Image previews are widgets.** `![alt](url)` renders an unselectable
-  preview above its source line; the caret never renders beside the
-  image, and arrows step over it into the source text.
-
-## Install
+## Quick start
 
 ```sh
 npm install smalldown
 ```
 
-Works in Chromium, Safari and Firefox (`plaintext-only` where available,
-plain `contenteditable` fallback elsewhere). TypeScript types included.
-Embeds inside a Shadow DOM are supported: caret operations resolve
-through the shadow root's selection where the engine provides one.
-Accessibility: the host gets `role="textbox"` + `aria-multiline`, and
-`placeholder` doubles as `aria-label` unless the element already carries
-one.
-
-## Editor API
-
-`createEditor(el, options)` → `Editor`
-
-| Option | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `parser` | `Parser` | `createParser()` | See parser options below. |
-| `parserOptions` | `ParserOptions` | — | Shorthand; wins over `parser` if both are given. |
-| `value` | `string` | `''` | Initial markdown. |
-| `placeholder` | `string` | — | Shown when the document is empty. |
-| `onChange` | `(value) => void` | — | Fires after undo history is recorded. |
-| `history` | `false \| { pauseMs, limit }` | `{ 500, 200 }` | Undo/redo config, or off. |
-| `classes` | `{ editor?, paragraph?, heading?, blockquote?, list?, codeBlock?, hr?, link?, image?: string[] }` | — | Additive classes per render target, merged with (never replacing) the built-ins. Attributes only — no effect on the value round-trip. |
-| `syntaxHighlight` | `(code, lang) => string \| null \| Promise` | — | Code block highlighter. |
-
-`Editor` methods: `getValue()`, `setValue(text)`, `reset(text?)`,
-`setReadonly(bool)`, `focus()`, `onChange(cb) → unsubscribe`, `undo()`,
-`redo()`, `canUndo()`, `canRedo()`, `destroy()`.
-
-`reset` replaces the value AND drops the undo history — the post-submit
-"fresh slate": `setValue('')` leaves an undo unit that resurrects the
-submitted text via Cmd/Ctrl+Z, `reset()` leaves nothing. Fires `onChange`
-when the value changes (unlike the silent `setValue`). `setReadonly`
-locks editing via `contenteditable=false` and syncs `aria-readonly`.
-
-Undo units group naturally: a burst of typing is one step, a composition
-is one step, structural edits start new steps.
-
-### Syntax highlighting
-
-Return HTML whose `textContent` equals `code` exactly (round-trip
-guarantee) — for closed blocks the engine appends one `\n` to your
-result and moves the structural newline out of the closing fence, so
-the last line never hugs the ```` ``` ````. A detached-buffer Prism example:
+Pass a mounted DOM element (e.g. a React `ref.current`):
 
 ```js
-const buffer = document.createElement('div');
-buffer.style.display = 'none';
-document.body.appendChild(buffer);
+import { createEditor } from 'smalldown';
 
-const syntaxHighlight = (code, lang) => {
-  const P = window.Prism;
-  if (!P?.highlightElement || !P.languages[lang]) return null;
-  buffer.textContent = code;
-  buffer.className = `language-${lang}`;
-  P.highlightElement(buffer);
-  return buffer.innerHTML;
-};
+const el = document.querySelector('#comment');
+const editor = createEditor(el, {
+  placeholder: 'Write a comment…',
+  onChange: (markdown) => console.log(markdown),
+});
+
+// On submit:
+const markdown = editor.getValue();
+editor.reset(); // Clears text AND undo history
 ```
 
-Applied synchronously on `setValue`, debounced (150 ms) while typing,
-caret preserved. **The returned HTML is inserted as-is (innerHTML) —
-only return markup you trust.**
+## Why smalldown?
 
-## Parser options
+- **Markdown stays Markdown.** Formatting never hides syntax markers, and `getValue()` returns the exact source without reconstructing it from HTML.
+- **IME-safe.** Korean, Japanese, and Chinese composition never breaks or triggers mid-session DOM replacements.
+- **Fast & native.** Uses `contenteditable="plaintext-only"` (with fallback) and updates per block—no full-document repaints or flicker.
+- **Safe by default.** Paste and drop accept plain text only, so rich HTML never enters the editor. Link URLs are limited to `http(s):`, `mailto:` and relative paths (`/`, `#`, `.`)—anything else, including `javascript:`, renders as plain text.
 
-All optional, all combinable:
+Works in Chromium, Safari, and Firefox, including inside a Shadow DOM. TypeScript types, ARIA attributes, and undo/redo are built in.
 
-| Option | Default | Parses |
-| --- | --- | --- |
-| `blockquote` | `true` | `> quote` |
-| `list` | `true` | `- a` / `1. a` (2-space nesting) |
-| `code` | `true` | `` `code` `` |
-| `link` | `true` | `[text](url)` |
-| `heading` | `false` | `# … ######` |
-| `strikethrough` | `false` | `~~del~~` |
-| `image` | `false` | `![alt](url)` |
-| `autolink` | `false` | `<https://…>` |
-| `codeBlock` | `false` | ` ``` ` fences |
-| `hr` | `false` | `---` / `***` |
+## Markdown rules
 
-`**bold**`, `*italic*` and `***both***` are always on.
+`**bold**`, `*italic*` and `***both***` are always on. Toggle the rest via `parserOptions`:
 
-Pass them straight to `createEditor` as `parserOptions`, or build the
-parser yourself when you reuse it elsewhere:
+- **Default `true`:** `blockquote` (`> quote`), `list` (`- a` / `1. a`, 2-space nesting), `code` (`` `code` ``), `link` (`[text](url)`)
+- **Default `false`:** `heading` (`#` to `######`), `strikethrough` (`~~del~~`), `codeBlock` (```` ``` ```` fences), `image` (`![alt](url)`), `autolink` (`<https://…>`), `hr` (`---` / `***`)
 
-```js
-import { createEditor, createParser } from 'smalldown';
+## API
 
-// Shorthand — the editor builds the parser internally.
-createEditor(el, { parserOptions: { heading: true, image: true } });
+### `createEditor(el, options?)`
 
-// Same result, explicit parser (handy when parsing elsewhere too).
-const parser = createParser({ heading: true, image: true });
-createEditor(el, { parser });
-```
+| Option | Description |
+| :--- | :--- |
+| `value` | Initial Markdown string (default `''`). |
+| `placeholder` | Shown when empty; doubles as `aria-label` unless already set. |
+| `parserOptions` | Toggle rules (`{ heading: true, codeBlock: true }`). Wins over `parser` when both are given. |
+| `parser` | A parser from `createParser()`, if you also parse Markdown elsewhere. |
+| `onChange` | `(markdown) => void` — fires after history is recorded. |
+| `history` | `{ pauseMs, limit }` (default `{ 500, 200 }`), or `false` to disable. |
+| `classes` | Extra classes per render target, each a `string[]`. |
+| `syntaxHighlight` | `(code, lang) => html \| null \| Promise` for fenced code blocks. |
 
-Links only allow `http(s):`, `mailto:`, and relative `/#.` URLs; other
-schemes render as plain text.
+### Methods
 
-## Custom Styles
+- **Value:** `getValue()`, `setValue(text)` *(silent, keeps history)*, `reset(text?)` *(clears history, fires `onChange`)*
+- **Control:** `onChange(fn)` *(returns unsubscribe)*, `focus()`, `setReadonly(bool)`, `destroy()`
+- **History:** `undo()`, `redo()`, `canUndo()`, `canRedo()`
 
-Give the render targets your own class names — they are added
-alongside the built-ins, so your stylesheet targets stable names of
-your choosing:
+## Styling & Highlighting
+
+Every render target (`editor`, `paragraph`, `heading`, `blockquote`, `list`, `codeBlock`, `hr`, `link`, `image`, `symbol`) takes extra classes. They are added alongside the built-ins, never replacing them:
 
 ```js
 createEditor(el, {
-  classes: { editor: 'my-editor', blockquote: 'my-quote' },
+  classes: { editor: ['my-editor'], symbol: ['my-markers'] },
+  parserOptions: { codeBlock: true },
+  syntaxHighlight: (code, lang) =>
+    Prism.languages[lang] ? Prism.highlight(code, Prism.languages[lang], lang) : null,
 });
 ```
 
-```css
-.my-editor { font: 15px/1.6 system-ui; }
-.my-quote { border-left-color: crimson; }
-```
-
-Every render target takes extra classes: `editor`, `paragraph`,
-`heading`, `blockquote`, `list`, `codeBlock`, `hr`, `link`, `image`,
-and `symbol` (the dimmed syntax markers — `**`, `#`, fences, list
-prefixes).
-They are additive (built-ins stay) and never affect the value
-round-trip.
-
-For retheming the built-ins themselves, they are flat single-class
-rules injected once per document, with load-time class suffixes
-(`sd-block-xxxxx`) to avoid collisions with host CSS. The exported
-`styles` map hands you those generated names:
-
-```js
-import { styles } from 'smalldown';
-
-document.head.insertAdjacentHTML(
-  'beforeend',
-  `<style>.${styles.symbol}{opacity:1}</style>`,
-);
-```
-
-Built-in heading typography: one shared rule (weight 600, line-height
-1.3, em margins that scale with the level) plus per-level sizes stepping
-1.75 em → 1 em by 0.15 em — override `.${styles.h2}` etc. to retheme.
-
-## Security notes
-
-- Paste and drop accept `text/plain` only — rich HTML never enters.
-- Link URLs are scheme-allowlisted (no `javascript:`).
-- `syntaxHighlight` output is trusted HTML by contract; sanitize before
-  returning if the input is untrusted.
-
-## Testing
-
-```sh
-npm test            # everything (coverage gate: 92% on all four metrics)
-npm run test:unit   # happy-dom: parser/render round-trips, edit ops, events
-npm run test:browser # real Chromium: native typing/deletion semantics,
-                    # line navigation, paste/drop, splice, styles, highlight
-```
-
-The browser layer exists because several behaviors (element-anchor
-carets after native deletion, Home/End line concepts, IME) only
-reproduce in a real engine.
+**Note:** `syntaxHighlight` output must match `code` in `textContent` and is injected via `innerHTML`—only return trusted/sanitized HTML. Import `{ styles } from 'smalldown'` if you need to target built-in class names directly.
 
 ## License
 
-MIT
+[MIT](./LICENSE) © Taegon Kim
